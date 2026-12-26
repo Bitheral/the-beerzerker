@@ -10,7 +10,7 @@ import pytmx
 
 import consts
 from enums import Direction
-from util import bind, Spritesheet, lerp, Image, ValhallaException, load_sound
+from util import bind, Spritesheet, lerp, Image, ValhallaException, load_sound, get_world_surface, constrain, IS_WEB
 
 from random import randint, random
 
@@ -20,13 +20,13 @@ class Entity(object):
     def __init__(self):
         self.clock = pygame.time.Clock()
         self.health = 100
-        self.screen = pygame.display.get_surface()
+        self.screen = get_world_surface()
         self.rect = pygame.rect.Rect((0,0, 32, 32))
         self.rect_colour = (255, 255, 255)
         self.speed = 1.4
         self.texture = None
         self.range_size = 50
-        self.range = pygame.draw.circle(pygame.display.get_surface(), (255, 0, 255), (self.rect.x + (self.rect.width / 2), self.rect.y + (self.rect.height / 2)), self.range_size)
+        self.range = pygame.draw.circle(get_world_surface(), (255, 0, 255), (self.rect.x + (self.rect.width / 2), self.rect.y + (self.rect.height / 2)), self.range_size)
 
     def get_health(self):
         return self.health
@@ -44,7 +44,7 @@ class Entity(object):
             self.screen.blit(self.texture, (self.rect.x, self.rect.y))
 
         if consts.SETTINGS["DEBUG_OVERLAY"]:
-            pygame.draw.circle(pygame.display.get_surface(), (255, 0, 255),
+            pygame.draw.circle(get_world_surface(), (255, 0, 255),
                                (self.rect.x + (self.rect.width / 2), self.rect.y + (self.rect.height / 2)),
                                self.range_size)
 
@@ -238,7 +238,7 @@ class Enemy(Entity):
 class DroppedItem(Entity):
     def __init__(self):
         super().__init__()
-        self.screen = pygame.display.get_surface()
+        self.screen = get_world_surface()
         self.rect = pygame.rect.Rect((
             randint(0, self.screen.get_size()[0] - 32),
             randint(0, self.screen.get_size()[1] - 32),
@@ -256,7 +256,7 @@ class DroppedItem(Entity):
 class Bottle(DroppedItem):
     def __init__(self, x, y):
         super().__init__()
-        self.screen = pygame.display.get_surface()
+        self.screen = get_world_surface()
         self.rect = pygame.rect.Rect((
             x,
             y,
@@ -346,7 +346,7 @@ class Collidable(object):
         return self.draw_rect.colliderect(entity.rect)
 
     def draw(self):
-        surface = pygame.display.get_surface()
+        surface = get_world_surface()
         if self.show:
             pygame.draw.rect(surface, (0, 0, 255), self.draw_rect)
         if consts.SETTINGS['DEBUG_OVERLAY']:
@@ -375,7 +375,7 @@ class Portal(object):
             player.rect.x, player.rect.y = self.target_coords
 
     def render(self):
-        surface = pygame.display.get_surface()
+        surface = get_world_surface()
         aligned_pos = (
             self.surface.get_rect()[0] + self.rect[0],
             self.surface.get_rect()[1] + self.rect[1],
@@ -409,9 +409,9 @@ class SceneTXM(object):
         self.item_length = 0
         self.enemy_length = 0
 
-        mainSurface = pygame.display.get_surface()
-        scaled_x = pygame.display.get_surface().get_size()[0] / self.size[0]
-        scaled_y = pygame.display.get_surface().get_size()[1] / self.size[1]
+        mainSurface = get_world_surface()
+        scaled_x = get_world_surface().get_size()[0] / self.size[0]
+        scaled_y = get_world_surface().get_size()[1] / self.size[1]
         # offset_x = (mainSurface.get_size()[0] - self.size[0]) / 2 if (self.size[0] < mainSurface.get_size()[0]) else 0
         # offset_y = (mainSurface.get_size()[1] - self.size[1]) / 2 if (self.size[1] < mainSurface.get_size()[1]) else 0
 
@@ -463,7 +463,7 @@ class SceneTXM(object):
 
     # The map never changes, so it only has to be drawn and scaled once
     def scaled_surface(self):
-        size = pygame.display.get_surface().get_size()
+        size = get_world_surface().get_size()
         if self.scaled_map is None or self.scaled_map.get_size() != size:
             self.scaled_map = pygame.transform.scale(self.surface(), size).convert()
         return self.scaled_map
@@ -554,8 +554,8 @@ class Game:
             self.scenes.append(SceneTXM(sceneFile))
 
         size = self.scenes[0].map_data.width * self.scenes[0].map_data.tilewidth, self.scenes[0].map_data.height * self.scenes[0].map_data.tileheight
-        scaled_x = pygame.display.get_surface().get_size()[0] / size[0]
-        scaled_y = pygame.display.get_surface().get_size()[1] / size[1]
+        scaled_x = get_world_surface().get_size()[0] / size[0]
+        scaled_y = get_world_surface().get_size()[1] / size[1]
         for tile_ob in self.scenes[0].map_data.objects:
             if tile_ob.type == 'player':
                 self.player.set_pos(tile_ob.x * scaled_x, tile_ob.y * scaled_y)
@@ -584,13 +584,31 @@ class Game:
         return self.game_over
 
     def render(self):
-        surface = pygame.display.get_surface()
+        surface = get_world_surface()
         currentScene = self.scenes[consts.current_scene]
 
         surface.blit(currentScene.scaled_surface(), (0, 0))
 
         self.player.draw()
         currentScene.render()
+
+        if IS_WEB:
+            self.render_camera(surface)
+
+    # Shows the part of the world around the player, as the browser window can be any shape
+    def render_camera(self, world):
+        window = pygame.display.get_surface()
+        world_width, world_height = world.get_size()
+        window_width, window_height = window.get_size()
+
+        # Largest area with the shape of the window that fits in the world
+        zoom = max(window_width / world_width, window_height / world_height)
+        view = pygame.rect.Rect(0, 0, min(round(window_width / zoom), world_width),
+                                min(round(window_height / zoom), world_height))
+        view.x = constrain(self.player.rect.centerx - view.width // 2, 0, world_width - view.width)
+        view.y = constrain(self.player.rect.centery - view.height // 2, 0, world_height - view.height)
+
+        window.blit(pygame.transform.scale(world.subsurface(view), window.get_size()), (0, 0))
 
     def update(self):
         consts.time_since_start = pygame.time.get_ticks() - consts.start_time

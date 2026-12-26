@@ -48,7 +48,9 @@ async def main():
     util.load_high_score()
 
     # Checks if fullscreen setting is true
-    if consts.SETTINGS['FULLSCREEN'] and not util.IS_WEB:
+    if util.IS_WEB:
+        window = pygame.display.set_mode(util.get_web_window_size())
+    elif consts.SETTINGS['FULLSCREEN']:
         # Makes window fullscreen to screen resolution if so. (0, 0) uses the desktop resolution
         window = pygame.display.set_mode(util.get_monitor_size() or (0, 0), pygame.FULLSCREEN)
     else:

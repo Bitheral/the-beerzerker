@@ -53,9 +53,15 @@ def use_public_packages(index):
     index.write_text(html.replace(anchor, patch + anchor), encoding="utf-8")
 
 
+# Browsers draw an outline around the game once it is clicked
+def hide_focus_outline(index):
+    html = index.read_text(encoding="utf-8")
+    index.write_text(html.replace("</style>", "    canvas { outline: none; }\n    </style>", 1), encoding="utf-8")
+
+
 def build():
     command = [sys.executable, "-m", "pygbag",
-               "--width", "960", "--height", "960",
+               "--width", "1280", "--height", "720",
                "--title", "The BeerZerker",
                "--icon", str(ROOT / "assets/textures/sprites/beer_bottle.png"),
                "--no_opt", "--build"]
@@ -68,6 +74,7 @@ def build():
     if not (output / "index.html").is_file():
         sys.exit("pygbag did not create index.html, check the output above")
     use_public_packages(output / "index.html")
+    hide_focus_outline(output / "index.html")
     return output
 
 

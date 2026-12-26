@@ -16,6 +16,8 @@ IS_WEB = sys.platform == "emscripten"
 # Browser storage is shared by every page on the same domain, so prefix our keys
 WEB_STORAGE_PREFIX = "the-beerzerker:"
 
+WEB_WORLD_SIZE = (960, 960)
+
 logo = [
     "\n"
     "  _______ _    _ ______   ____  ______ ______ _____   ____________ _____  _  ________ _____\n",
@@ -61,6 +63,34 @@ def get_monitor_size():
         if match:
             return int(match.group(1)), int(match.group(2))
     return None
+
+
+# Size of the game in the browser. It has the same shape as the page (or iframe) it is in,
+# and is never smaller than the menus need. The browser scales it to the real size.
+def get_web_window_size():
+    from platform import window
+    page_width, page_height = int(window.innerWidth), int(window.innerHeight)
+    if page_width <= 0 or page_height <= 0:
+        return 1280, 720
+
+    aspect = page_width / page_height
+    width = max(round(720 * aspect), 960)
+    return width, max(round(width / aspect), 480)
+
+
+# Surface the game world is drawn on. On desktop that is the window itself.
+# In the browser it is a square like the maps, and the camera shows a part of it.
+@functools.lru_cache(maxsize=None)
+def get_web_world_surface():
+    import pygame
+    return pygame.Surface(WEB_WORLD_SIZE).convert()
+
+
+def get_world_surface():
+    if IS_WEB:
+        return get_web_world_surface()
+    import pygame
+    return pygame.display.get_surface()
 
 
 # Save files. In the browser the file system is wiped on every page load,
