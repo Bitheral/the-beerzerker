@@ -8,7 +8,6 @@ import consts
 import util
 import os
 import math
-import webbrowser
 
 from enums import Screens
 from game import Game
@@ -78,7 +77,7 @@ class Text:
         if os.path.isdir(consts.MANIFEST["FONTS"][font_name]):
             self.font = pygame.font.Font(consts.MANIFEST["FONTS"][font_name][font_type])
         else:
-            self.font = pygame.font.Font(consts.MANIFEST["FONTS"][font_name], size)
+            self.font = util.load_font(consts.MANIFEST["FONTS"][font_name], size)
         self.colour = (255, 255, 255)
         self.text = _text
         self.pos = (x, y)
@@ -127,7 +126,7 @@ class Link:
         return mouseover_x and mouseover_y
 
     def click(self):
-        webbrowser.open(self.url)
+        util.open_url(self.url)
 
     def render(self):
         if self.on_hover():
@@ -310,7 +309,7 @@ class GUIScreen(pygame.Surface):
         # self.components.append((element, pos))
 
     def handle_mouse_event(self):
-        button_click = pygame.mixer.Sound(consts.MANIFEST["AUDIO"]["SOUNDS"]["GUI"]["button_click"])
+        button_click = util.load_sound(consts.MANIFEST["AUDIO"]["SOUNDS"]["GUI"]["button_click"])
         
         if pygame.event.get(pygame.MOUSEBUTTONDOWN):
             for component in self.components:
@@ -725,18 +724,12 @@ class GameOverOverlay(GUIScreen):
             consts.game.scenes[consts.current_scene].entities["ENEMIES"].append(1)
             consts.game.game_over = False
         else:
-            with open("data/score.dat", "w") as file:
-                if consts.score >= consts.high_score:
-                    file.write(str(consts.score))
-            file.close()
+            util.save_high_score()
             consts.game = Game()
 
     def quit_action(self):
         consts.game.music.stop()
-        with open("data/score.dat", "w") as file:
-            if consts.score >= consts.high_score:
-                file.write(str(consts.score))
-        file.close()
+        util.save_high_score()
         consts.current_screen = Screens.MAIN_MENU
         consts.game.paused = False
 
@@ -1004,7 +997,8 @@ class MainMenu(GUIScreen):
         self.add_element("Play", self.play_button)
         self.add_element("Settings", self.settings_button)
         self.add_element("Credits", self.credits_button)
-        self.add_element("Quit", self.quit_button)
+        if not util.IS_WEB:  # Nothing to quit to in a browser tab
+            self.add_element("Quit", self.quit_button)
 
         self.add_element("High Score", score_text)
         self.add_element("Version", version_text_link)
@@ -1073,7 +1067,8 @@ class MainMenu(GUIScreen):
         self.add_element("Play", self.play_button)
         self.add_element("Settings", self.settings_button)
         self.add_element("Credits", self.credits_button)
-        self.add_element("Quit", self.quit_button)
+        if not util.IS_WEB:
+            self.add_element("Quit", self.quit_button)
 
 
 class SettingScreen(GUIScreen):
@@ -1120,9 +1115,11 @@ class SettingScreen(GUIScreen):
         self.fullscreen_checkbox.state = consts.SETTINGS['FULLSCREEN']
 
         self.human_sound_checkbox = Checkbox(Text("Enable Human Sounds", "Pixellari", 26))
-        self.human_sound_checkbox.set_pos((self.fullscreen_checkbox.get_pos()[0],
-                                           self.fullscreen_checkbox.get_pos()[1] + self.fullscreen_checkbox.get_size()[
-                                               1] + 4))
+        # The web page controls fullscreen, so that option is hidden in the browser
+        human_sound_y = self.fullscreen_checkbox.get_pos()[1]
+        if not util.IS_WEB:
+            human_sound_y += self.fullscreen_checkbox.get_size()[1] + 4
+        self.human_sound_checkbox.set_pos((self.fullscreen_checkbox.get_pos()[0], human_sound_y))
         self.human_sound_checkbox.state = consts.SETTINGS['HUMAN_SOUNDS']['VALUE']
 
         self.music_checkbox = Checkbox(Text("Music", "Pixellari", 26))
@@ -1144,9 +1141,10 @@ class SettingScreen(GUIScreen):
         save_button.set_action(self.save_action)
 
         self.add_element("Settings title", screen_title)
-        self.add_element("Note Text", note_text)
 
-        self.add_element("Fullscreen", self.fullscreen_checkbox)
+        if not util.IS_WEB:
+            self.add_element("Note Text", note_text)
+            self.add_element("Fullscreen", self.fullscreen_checkbox)
         self.add_element("Human Sound", self.human_sound_checkbox)
         self.add_element("Music", self.music_checkbox)
 

@@ -14,3 +14,13 @@
 <br />
 
 [Try out the latest build!](https://github.com/Bitheral/the-beerzerker/releases/latest)
+
+## Building the web version
+The game runs in the browser using [pygbag](https://pypi.org/project/pygbag/).
+
+```
+python -m pip install pygbag==0.9.3
+python build_web.py --serve
+```
+
+Use `--out <folder>` to copy the finished build into a website, for example `--out ../website/public/play/the-beerzerker`. The page downloads Python and pygame from pygbag's servers, so it needs an internet connection.

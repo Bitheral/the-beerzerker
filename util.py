@@ -5,9 +5,16 @@
 import json
 import consts
 import datetime
+import functools
 import os
 import shutil
-import ctypes
+import sys
+
+# True when running in a browser (pygbag / WebAssembly)
+IS_WEB = sys.platform == "emscripten"
+
+# Browser storage is shared by every page on the same domain, so prefix our keys
+WEB_STORAGE_PREFIX = "the-beerzerker:"
 
 logo = [
     "\n"
@@ -22,10 +29,101 @@ logo = [
 ]
 
 
+# The GUI rebuilds its elements every frame, so files are only read from disk once.
+# Do not modify what these return, copy it first.
+@functools.lru_cache(maxsize=None)
+def load_image(path):
+    import pygame
+    return pygame.image.load(path)
+
+
+@functools.lru_cache(maxsize=None)
+def load_font(path, size):
+    import pygame
+    return pygame.font.Font(path, size)
+
+
+@functools.lru_cache(maxsize=None)
+def load_sound(path):
+    import pygame
+    return pygame.mixer.Sound(path)
+
+
+# Size of the primary monitor, or None if it is unknown
+def get_monitor_size():
+    if sys.platform == "win32":
+        import ctypes
+        return ctypes.windll.user32.GetSystemMetrics(0), ctypes.windll.user32.GetSystemMetrics(1)
+    if sys.platform == "linux":
+        import re
+        displays = os.popen('xrandr | grep " connected primary"').read()
+        match = re.search(r"(\d+)x(\d+)\+", displays)
+        if match:
+            return int(match.group(1)), int(match.group(2))
+    return None
+
+
+# Save files. In the browser the file system is wiped on every page load,
+# so localStorage is used instead.
+def read_save(path):
+    if IS_WEB:
+        from platform import window
+        try:
+            value = window.localStorage.getItem(WEB_STORAGE_PREFIX + path)
+        except Exception as e:  # Storage can be blocked by the browser
+            consts.LOGGER.warning("Valhalla", f"Browser storage is unavailable: {e}")
+            return None
+        return None if value is None else str(value)
+
+    if not os.path.exists(path):
+        return None
+    with open(path, "r") as file:
+        return file.read()
+
+
+def write_save(path, text):
+    if IS_WEB:
+        from platform import window
+        try:
+            window.localStorage.setItem(WEB_STORAGE_PREFIX + path, text)
+        except Exception as e:
+            consts.LOGGER.warning("Valhalla", f"Browser storage is unavailable: {e}")
+        return
+
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    with open(path, "w") as file:
+        file.write(text)
+
+
+def load_high_score():
+    try:
+        consts.high_score = int(read_save("data/score.dat") or 0)
+    except ValueError:
+        consts.high_score = 0
+
+
+# Only writes when the score has been beaten, so a worse run can't wipe it
+def save_high_score():
+    if consts.score > consts.high_score:
+        consts.high_score = consts.score
+        write_save("data/score.dat", str(consts.score))
+
+
+def open_url(url):
+    if IS_WEB:
+        from platform import window
+        window.open(url, "_blank")
+    else:
+        import webbrowser
+        webbrowser.open(url)
+
+
 class Image:
     def __init__(self, img_path, position=(0, 0), transparency=True):
         import pygame
-        self.img = pygame.image.load(img_path)
+        self.img = load_image(img_path).copy()
         self.pos = position
         self.area = (self.pos[0], self.pos[1], 32, 32)
         if transparency:
@@ -53,7 +151,7 @@ class Spritesheet:
     def __init__(self, filename):
         import pygame
         try:
-            self.sheet = pygame.image.load(filename)
+            self.sheet = load_image(filename)
         except pygame.error as message:
             consts.LOGGER.error("Valhalla", f"Unable to load image as a spritesheet: {filename}")
 
@@ -210,9 +308,7 @@ def lerp(start, stop, amount):
 # Creates a settings file and uses
 # settings template to initialize values
 def create_settings_file():
-    with open("settings.json", "w") as file:
-        json.dump(consts.SETTINGS_TEMPLATE, file)
-    file.close()
+    write_save("settings.json", json.dumps(consts.SETTINGS_TEMPLATE))
 
     consts.LOGGER.info("Valhalla", "Saving settings to file")
 
@@ -226,10 +322,8 @@ def fix_settings():
 # Saves any value in settings constant
 # to settings file
 def save_to_settings_file():
-    with open("settings.json", "w") as file:
-        fix_settings()
-        json.dump(consts.SETTINGS, file)
-    file.close()
+    fix_settings()
+    write_save("settings.json", json.dumps(consts.SETTINGS))
 
     consts.LOGGER.info("Valhalla", "Saving settings to file")
 
@@ -240,53 +334,23 @@ def save_to_settings_file():
 # from the settings template constant
 def load_settings_file():
     try:
-        with open("settings.json", "r") as file:
-            consts.LOGGER.info("Valhalla", "Loading settings from file")
-            consts.SETTINGS = json.load(file)
-        file.close()
+        consts.LOGGER.info("Valhalla", "Loading settings from file")
+        consts.SETTINGS = json.loads(read_save("settings.json") or "{}")
         consts.LOGGER.info("Valhalla", "Finished loading setting from file")
-    except FileNotFoundError:
-        consts.LOGGER.error("Valhalla", "The settings file could not be read because the file does not exist")
-        create_settings_file()
-    except IOError as e:
+    except (IOError, ValueError) as e:
         consts.LOGGER.error("Valhalla", f"An error occurred: {e}")
     finally:
-        import platform
         fix_settings()
-        save_to_settings_file()
 
-        # Checks if gane resolution is more than the current window resolution
-        # if so, set the resolution size to the window resolution
-        #
-        # NOTE: Only performs on Windows
-        if platform.system() == 'Windows':
-            if consts.SETTINGS['RESOLUTION']['WIDTH'] > ctypes.windll.user32.GetSystemMetrics(0):
-                consts.SETTINGS['RESOLUTION']['WIDTH'] = ctypes.windll.user32.GetSystemMetrics(0)
-            elif consts.SETTINGS['RESOLUTION']['WIDTH'] < 800:
-                consts.SETTINGS['RESOLUTION']['WIDTH'] = 800
-
-            if consts.SETTINGS['RESOLUTION']['HEIGHT'] > ctypes.windll.user32.GetSystemMetrics(1):
-                consts.SETTINGS['RESOLUTION']['HEIGHT'] = ctypes.windll.user32.GetSystemMetrics(1)
-            elif consts.SETTINGS['RESOLUTION']['HEIGHT'] < 600:
-                consts.SETTINGS['RESOLUTION']['HEIGHT'] = 600
-
-        elif platform.system() == 'Linux':
-            displays = os.popen('xrandr | grep " connected primary"').read()
-            displays_str = str(displays)
-            resolution = displays_str.split(" ")[3][:-4]
-            resolution_tuple = tuple(int(res) for res in resolution.split('x'))
-
-            if consts.SETTINGS['RESOLUTION']['WIDTH'] >= resolution_tuple[0]:
-                consts.SETTINGS['RESOLUTION']['WIDTH'] = resolution_tuple[0]
-            elif consts.SETTINGS['RESOLUTION']['WIDTH'] < 800:
-                consts.SETTINGS['RESOLUTION']['WIDTH'] = 800
-
-            if consts.SETTINGS['RESOLUTION']['HEIGHT'] > resolution_tuple[1]:
-                consts.SETTINGS['RESOLUTION']['HEIGHT'] = resolution_tuple[1]
-            elif consts.SETTINGS['RESOLUTION']['HEIGHT'] < 600:
-                consts.SETTINGS['RESOLUTION']['HEIGHT'] = 600
+        # Keeps the game resolution between 800x600 and the size of the monitor
+        monitor = get_monitor_size()
+        if monitor is not None:
+            resolution = consts.SETTINGS['RESOLUTION']
+            resolution['WIDTH'] = min(max(resolution['WIDTH'], 800), monitor[0])
+            resolution['HEIGHT'] = min(max(resolution['HEIGHT'], 600), monitor[1])
 
         save_to_settings_file()
+
 
 def load_manifest_file():
     with open("manifest.json", "r") as file:

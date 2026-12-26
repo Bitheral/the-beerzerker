@@ -2,13 +2,12 @@
     Author:  Nathan Dow / Bitheral
     Created: 23/10/2020
 """
+import asyncio
 import pygame
 import consts
 import os
 import util
 import datetime
-import platform
-import ctypes
 import pytmx
 
 from gui import MainMenu, SplashScreen, DebugOverlay, GameOverlay, CreditScreen, PauseOverlay, SettingScreen, \
@@ -16,7 +15,22 @@ from gui import MainMenu, SplashScreen, DebugOverlay, GameOverlay, CreditScreen,
 from enums import Screens
 
 
-def main():
+# Draws the tiled menu background, scaled to the window
+def render_menu_background():
+    background = pytmx.load_pygame(consts.MANIFEST["TEXTURES"]["GUI"]["background"], pixelalpha=True)
+    size = pygame.display.get_surface().get_size()
+
+    bg = pygame.Surface(size)
+    for layer in background.visible_layers:
+        if isinstance(layer, pytmx.TiledTileLayer):
+            for x, y, gid in layer:
+                tile = background.get_tile_image_by_gid(gid)
+                if tile:
+                    bg.blit(tile, (x * background.tilewidth, y * background.tileheight))
+    return bg.convert()
+
+
+async def main():
     # Setup pygame
     consts.clock = pygame.time.Clock()
     pygame.init()
@@ -24,48 +38,19 @@ def main():
     pygame.font.init()
     consts.LOGGER.info("Pygame", "Pygame and its components have been initialized")
 
-    # Check for settings file before initializing Pygame window
-    if os.path.exists("settings.json"):
-        consts.LOGGER.info("Valhalla", "Settings file already exists; ")
-        util.load_settings_file()
-    else:
-        consts.LOGGER.warning("Valhalla", "Settings file could not be found; Creating new settings file...")
-        util.create_settings_file()
-        util.save_to_settings_file()
+    # Loads the settings, or creates them if there are none
+    util.load_settings_file()
 
     if os.path.exists("manifest.json"):
         consts.LOGGER.info("Valhalla", "Settings file already exists; ")
         util.load_manifest_file()
 
-    # Check for data files
-    if os.path.exists("data"):
-        if os.path.exists("data/score.dat"):
-            consts.LOGGER.info("Valhalla", "Score exists;")
-            with open("data/score.dat", "r") as file:
-                score = file.readline()
-                if score == "":
-                    consts.high_score = 0
-                else:
-                    consts.high_score = int(score)
-            file.close()
-    else:
-        os.mkdir("data")
-
-    if platform.system() == 'Linux':
-        displays = os.popen('xrandr | grep " connected primary"').read()
-        displays_str = str(displays)
-        resolution = displays_str.split(" ")[3][:-4]
-        resolution_tuple = tuple(int(res) for res in resolution.split('x'))
-    elif platform.system() == "Windows":
-        resolution_tuple = (ctypes.windll.user32.GetSystemMetrics(0), ctypes.windll.user32.GetSystemMetrics(1))
+    util.load_high_score()
 
     # Checks if fullscreen setting is true
-    if consts.SETTINGS['FULLSCREEN']:
-        # Makes window fullscreen to screen resolution if so
-        # Windows
-        window = pygame.display.set_mode(resolution_tuple, pygame.FULLSCREEN)
-
-        # linux
+    if consts.SETTINGS['FULLSCREEN'] and not util.IS_WEB:
+        # Makes window fullscreen to screen resolution if so. (0, 0) uses the desktop resolution
+        window = pygame.display.set_mode(util.get_monitor_size() or (0, 0), pygame.FULLSCREEN)
     else:
 
         # Makes window to specified screen resolution in settings file
@@ -87,34 +72,19 @@ def main():
     credit_screen = CreditScreen()
     debug_overlay = DebugOverlay()
     sound_warning_screen = DisturbingSoundScreen()
+    menu_background = render_menu_background()
 
     while consts.running:
         # Reset the screen everyframe so that we
         # don't have a transparent background each frame refresh
         window.fill((0, 0, 0))
 
-        if consts.game is not None:
-            game_result = GameOverOverlay()
-            game_overlay = GameOverlay()
-            game_pause = PauseOverlay()
-
         # Probably unneccessary to have a Mouse constant, just use pygame.mouse
         consts.MOUSE.update(pygame.mouse.get_pos())
         consts.LOGGER.launch_time = datetime.datetime.now()
 
         if consts.current_screen != Screens.GAME:
-            surface = pygame.display.get_surface()
-            background = pytmx.load_pygame(consts.MANIFEST["TEXTURES"]["GUI"]["background"], pixelalpha=True)
-
-            bg = pygame.Surface(surface.get_size())
-            for layer in background.visible_layers:
-                if isinstance(layer, pytmx.TiledTileLayer):
-                    for x, y, gid in layer:
-                        tile = background.get_tile_image_by_gid(gid)
-                        if tile:
-                            bg.blit(tile, (x * background.tilewidth, y * background.tileheight))
-
-            surface.blit(pygame.transform.scale(bg, pygame.display.get_surface().get_size()), (0, 0))
+            window.blit(menu_background, (0, 0))
 
         # Stores the current screen in a temporary value
         # to report to logger when the screen has changed
@@ -158,6 +128,7 @@ def main():
 
             # Check if game has ended
             if consts.game.is_game_over():
+                game_result = GameOverOverlay()
 
                 consts.game.render()
                 game_result.handle_mouse_event()
@@ -170,18 +141,22 @@ def main():
                 if consts.SETTINGS['DEBUG_OVERLAY']:
                     debug_overlay.render()
                 else:
-                    game_overlay.render()
+                    GameOverlay().render()
 
                 if not consts.game.paused:
                     consts.game.update()
                 else:
+                    game_pause = PauseOverlay()
                     game_pause.handle_mouse_event()
                     game_pause.render()
 
         # Quit game if player screen reaches Screens.QUIT
         #
         elif consts.current_screen == Screens.QUIT:
-            if not pygame.mixer.get_busy():
+            if util.IS_WEB:
+                # A browser tab can't be quit, go back to the menu instead
+                consts.current_screen = Screens.MAIN_MENU
+            elif not pygame.mixer.get_busy():
                 consts.LOGGER.info("VALHALLA", "QUIT Screen recognised. Quitting game...")
                 pygame.quit()
                 util.quit_game()
@@ -232,13 +207,16 @@ def main():
 
         pygame.display.update()
 
-        # Limit framerate to 120fps - Should we remove?
-        consts.clock.tick()
+        # Movement and timers are counted in frames, so this also sets the game speed
+        consts.clock.tick(60)
+
+        # Hands control back to the browser, which would freeze otherwise
+        await asyncio.sleep(0)
 
 
-def run_game():
+async def run_game():
     try:
-        main()
+        await main()
     except util.ValhallaException as e:
         consts.LOGGER.write_message("")
         consts.LOGGER.write_message("=======================================================================")
@@ -262,4 +240,4 @@ def run_game():
         consts.LOGGER.stop()
 
 
-run_game()
+asyncio.run(run_game())
