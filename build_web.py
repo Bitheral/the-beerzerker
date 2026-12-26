@@ -55,8 +55,25 @@ def use_public_packages(index):
 
 # Browsers draw an outline around the game once it is clicked
 def hide_focus_outline(index):
+    insert_before(index, "</style>", "    canvas { outline: none; }\n    ")
+
+
+# pygbag only fits the canvas to the page once, right after starting the game. If the game
+# has not set its size by then the canvas stays square, so fit it whenever its size changes.
+def refit_canvas(index):
+    insert_before(index, "</body>", """<script type="application/javascript">
+    new MutationObserver(() => window.window_resize && window.window_resize())
+        .observe(document.getElementById("canvas"), { attributeFilter: ["width", "height"] })
+    </script>
+
+""")
+
+
+def insert_before(index, anchor, text):
     html = index.read_text(encoding="utf-8")
-    index.write_text(html.replace("</style>", "    canvas { outline: none; }\n    </style>", 1), encoding="utf-8")
+    if html.count(anchor) != 1:
+        sys.exit(f"The pygbag page template has changed, could not find {anchor}")
+    index.write_text(html.replace(anchor, text + anchor), encoding="utf-8")
 
 
 def build():
@@ -75,6 +92,7 @@ def build():
         sys.exit("pygbag did not create index.html, check the output above")
     use_public_packages(output / "index.html")
     hide_focus_outline(output / "index.html")
+    refit_canvas(output / "index.html")
     return output
 
 
