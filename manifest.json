@@ -2,15 +2,15 @@
     "AUDIO": {
         "SOUNDS": {
             "GUI": {
-                "button_click": "assets/audio/sounds/gui/button_click.wav"
+                "button_click": "assets/audio/sounds/gui/button_click.ogg"
             },
             "GAME": {
-                "bottle_pickup": "assets/audio/sounds/game/bottle_pickup.wav",
-                "drink_use": "assets/audio/sounds/game/drink_use.wav"
+                "bottle_pickup": "assets/audio/sounds/game/bottle_pickup.ogg",
+                "drink_use": "assets/audio/sounds/game/drink_use.ogg"
             }
         },
         "MUSIC": {
-            "game": "assets/audio/music/game.wav"
+            "game": "assets/audio/music/game.ogg"
         }
     },
     "FONTS": {

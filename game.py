@@ -3,13 +3,14 @@
     Created: 27/10/2020
 """
 
+import os
 import pygame
 import math
 import pytmx
 
 import consts
 from enums import Direction
-from util import bind, Spritesheet, lerp, Image, ValhallaException
+from util import bind, Spritesheet, lerp, Image, ValhallaException, load_sound
 
 from random import randint, random
 
@@ -163,7 +164,7 @@ class Player(Entity):
             if type(item) == Bottle:
                 if self.drunkenness < 90:
                     if consts.SETTINGS["HUMAN_SOUNDS"]["VALUE"]:
-                        pygame.mixer.Sound(consts.MANIFEST["AUDIO"]["SOUNDS"]["GAME"]["drink_use"]).play()
+                        load_sound(consts.MANIFEST["AUDIO"]["SOUNDS"]["GAME"]["drink_use"]).play()
                     self.items.pop(index)
                     self.drunkenness += 20
                     self.bottles_drunk += 1
@@ -395,7 +396,7 @@ class SceneTXM(object):
 
     def __init__(self, txm_file):
         self.map_data = pytmx.load_pygame(txm_file, pixelalpha=True)
-        self.name = txm_file.split("/")[1].split("\\")[1].split(".")[0]
+        self.name = os.path.splitext(os.path.basename(txm_file))[0]
         self.size = self.map_data.width * self.map_data.tilewidth, self.map_data.height * self.map_data.tileheight
         self.collides = []
         self.entities = {
@@ -403,6 +404,7 @@ class SceneTXM(object):
             "ENEMIES": []
         }
         self.portals = []
+        self.scaled_map = None
 
         self.item_length = 0
         self.enemy_length = 0
@@ -457,7 +459,14 @@ class SceneTXM(object):
     def surface(self):
         surface = pygame.Surface(self.size)
         self.render_map(surface)
-        return surface  # pygame.transform.scale(surface, pygame.display.get_surface().get_size())
+        return surface
+
+    # The map never changes, so it only has to be drawn and scaled once
+    def scaled_surface(self):
+        size = pygame.display.get_surface().get_size()
+        if self.scaled_map is None or self.scaled_map.get_size() != size:
+            self.scaled_map = pygame.transform.scale(self.surface(), size).convert()
+        return self.scaled_map
 
     def render(self):
         for portal in self.portals:
@@ -513,7 +522,7 @@ class SceneTXM(object):
 
                 elif type(entity) == Bottle:
                     if entity.picked_up(player):
-                        sound = pygame.mixer.Sound(consts.MANIFEST["AUDIO"]["SOUNDS"]["GAME"]["bottle_pickup"])
+                        sound = load_sound(consts.MANIFEST["AUDIO"]["SOUNDS"]["GAME"]["bottle_pickup"])
                         sound.set_volume(0.2)
                         sound.play()
                         player.add_item(entity)
@@ -526,20 +535,22 @@ class SceneTXM(object):
 class Game:
 
     def __init__(self):
-        self.music = pygame.mixer.Channel(2)
+        self.music = pygame.mixer.music
         self.player = Player()
         consts.current_scene = 0
         self.scenes = []
 
-        self.msc = pygame.mixer.Sound(consts.MANIFEST["AUDIO"]["MUSIC"]["game"])
-        self.msc.set_volume(0.01)
+        # Streamed instead of loaded as a Sound, which would need ~64MB of memory
+        self.music.load(consts.MANIFEST["AUDIO"]["MUSIC"]["game"])
+        self.music.set_volume(0.01)
         if consts.SETTINGS["MUSIC"]:
-            self.music.play(self.msc, -1)
+            self.music.play(-1)
         else:
             self.music.stop()
 
         import glob
-        for sceneFile in glob.glob("assets/maps/*.tmx"):
+        # Portals refer to scenes by index, so the order matters
+        for sceneFile in sorted(glob.glob("assets/maps/*.tmx")):
             self.scenes.append(SceneTXM(sceneFile))
 
         size = self.scenes[0].map_data.width * self.scenes[0].map_data.tilewidth, self.scenes[0].map_data.height * self.scenes[0].map_data.tileheight
@@ -561,13 +572,12 @@ class Game:
     def pause(self, pause):
         from enums import Screens
         if consts.SETTINGS["MUSIC"]:
-            if not self.music.get_busy():
-                self.music.play(self.msc, -1)
-            else:
-                if pause:
-                    self.music.pause()
-                elif not pause and consts.current_screen == Screens.GAME:
-                    self.music.unpause()
+            if pause:
+                self.music.pause()
+            elif consts.current_screen == Screens.GAME:
+                self.music.unpause()
+                if not self.music.get_busy():
+                    self.music.play(-1)
         self.paused = pause
 
     def is_game_over(self):
@@ -577,7 +587,7 @@ class Game:
         surface = pygame.display.get_surface()
         currentScene = self.scenes[consts.current_scene]
 
-        surface.blit(pygame.transform.scale(currentScene.surface(), pygame.display.get_surface().get_size()), (0, 0))
+        surface.blit(currentScene.scaled_surface(), (0, 0))
 
         self.player.draw()
         currentScene.render()
